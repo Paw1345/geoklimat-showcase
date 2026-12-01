@@ -3,7 +3,7 @@
 {% block content %}
 <p><a href="{% url 'alert_inbox' %}">← Skrzynka alertów</a></p>
 <h1>{{ notice.title }}</h1><p>{{ notice.created_at }} · {{ notice.get_kind_display }}</p>
-{% if not notice.read_at %}<form method="post" action="{% url 'alert_read' notice.pk %}">{% csrf_token %}<button>Oznacz jako przeczytane</button></form>{% endif %}
+{% if notice.read_at %}<p>Przeczytane</p>{% else %}<form method="post" action="{% url 'alert_read' notice.pk %}">{% csrf_token %}<button>Oznacz jako przeczytane</button></form>{% endif %}
 {% if notice.kind == "digest" %}
 <p>Okres: {{ notice.payload.since }} — {{ notice.payload.until }}. Liczba alertów: {{ notice.payload.count }}.</p>
 {% for entry in entries %}<article><a href="{% url 'alert_detail' entry.pk %}">{{ entry.title }}</a> · {{ entry.created_at }}</article>{% endfor %}

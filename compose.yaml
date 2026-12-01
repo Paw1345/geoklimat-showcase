@@ -23,6 +23,7 @@ services:
       DJANGO_SETTINGS_MODULE: config.settings.development
       DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:-development-only-not-for-production}
       DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:-localhost,127.0.0.1,web}
+      ALERT_EMAIL_ENABLED: ${ALERT_EMAIL_ENABLED:-}
       POSTGRES_DB: ${POSTGRES_DB:-geoklimat}
       POSTGRES_USER: ${POSTGRES_USER:-geoklimat}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-local-development-only}

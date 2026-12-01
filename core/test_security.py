@@ -8,14 +8,23 @@ from django.contrib.auth.models import Permission
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
 from django.core.management import call_command
-from django.db import OperationalError, close_old_connections, connection, connections
-from django.test import Client, TestCase, TransactionTestCase
+from django.db import (
+    InternalError,
+    OperationalError,
+    ProgrammingError,
+    close_old_connections,
+    connection,
+    connections,
+    transaction,
+)
+from django.test import Client, TestCase, TransactionTestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.urls import URLPattern, get_resolver, reverse
 from django.utils import timezone
 
+from core import public_db
 from core.models import LoginWindow
-from core.security import MAX_ATTEMPTS, reserve_attempt
+from core.security import MAX_ATTEMPTS, PUBLIC_ROUTES, reserve_attempt
 from ingestion.models import Classification, Item, RegistryEntry, RegistryRelease, Source
 
 
@@ -395,3 +404,149 @@ class QueryBudgetTests(TestCase):
         small = self.counts()
         self.add_rows(12)
         self.assertEqual(self.counts(), small)
+
+
+class PublicReadOnlyTests(TransactionTestCase):
+    """The internet-facing server (config.settings.public) answers only public reads."""
+
+    def test_public_routes_match_access_table(self):
+        expected = {
+            name for name, (level, _) in ACCESS.items() if level in {"public", "health"}
+        } - {"login", "logout"}
+        self.assertEqual(set(PUBLIC_ROUTES), expected)
+
+    @override_settings(PUBLIC_READ_ONLY=True)
+    def test_only_public_reads_are_answered(self):
+        staff = get_user_model().objects.create_user(username="staff", is_staff=True)
+        for user in (None, staff):
+            client = Client()
+            if user is not None:
+                # A session cookie copied from the local server must not unlock anything.
+                client.force_login(user)
+            for name, (_level, method) in ACCESS.items():
+                response = client.generic(method, route_url(name))
+                if name in PUBLIC_ROUTES:
+                    self.assertIn(response.status_code, {200, 302, 400, 404}, name)
+                elif method == "POST":
+                    self.assertEqual(response.status_code, 405, name)
+                else:
+                    self.assertEqual(response.status_code, 404, name)
+            for path in ["/admin/", "/admin/login/", "/accounts/login/", "/nie-ma/"]:
+                self.assertEqual(client.get(path).status_code, 404, path)
+            self.assertEqual(client.post("/").status_code, 405)
+
+    @override_settings(PUBLIC_READ_ONLY=True)
+    def test_public_pages_have_no_login_links(self):
+        response = Client().get("/")
+        self.assertEqual(response.status_code, 200)
+        self.assertNotContains(response, "/accounts/login/")
+        self.assertNotContains(response, "/alerts/")
+        self.assertEqual(response["Strict-Transport-Security"], "max-age=31536000")
+
+    def test_local_server_keeps_login(self):
+        self.assertContains(self.client.get("/"), "/accounts/login/")
+        self.assertEqual(self.client.get("/accounts/login/").status_code, 200)
+
+    @override_settings(PUBLIC_READ_ONLY=True)
+    def test_public_pages_work_as_the_read_only_role(self):
+        from core import public_db
+        from ingestion.models import AIDraft, ChangeThread, ThreadDocument, ThreadImpact
+
+        author = get_user_model().objects.create_user(username="redaktor-ukryty")
+        release = RegistryRelease.objects.create(
+            sha256="c" * 64, filename="ro.xlsx", sheets={"Summary": [["a", "b"]]}
+        )
+        source = Source.objects.create(
+            slug="ro", name="Źródło", adapter="feed", url="https://example.org/f", enabled=True
+        )
+        item = Item.objects.create(
+            source=source,
+            external_id="1",
+            title="Klimat",
+            url="https://example.org/1",
+            content_hash="1" * 64,
+        )
+        entry = RegistryEntry.objects.create(
+            registry_id=777, release=release, organization="Org", name="R", master={}, technical={}
+        )
+        thread = ChangeThread.objects.create(title="Wątek publiczny")
+        ThreadImpact.objects.create(
+            thread=thread,
+            item=item,
+            item_hash=item.content_hash,
+            change="Zmiana",
+            audience="Gminy",
+            kinds=["legal"],
+            evidence_url="https://example.org/1",
+            evidence="Akt",
+            author=author,
+        )
+        ThreadDocument.objects.create(
+            thread=thread,
+            item=item,
+            included=True,
+            reason="Pasuje",
+            item_hash=item.content_hash,
+            author=author,
+        )
+        pages = [
+            "/",
+            "/information/",
+            "/search/?q=klimat",
+            "/registry/",
+            "/registry/workbook/",
+            f"/registry/{entry.pk}/",
+            f"/items/{item.pk}/",
+            "/changes/",
+            f"/changes/{thread.pk}/",
+            "/data/",
+            "/data/coverage/",
+            "/legislation/",
+            "/deadlines/",
+            "/health/ready/",
+        ]
+        role = "geoklimat_public_test"
+        public_db.apply("test-only-password", role=role)
+        client = Client()
+        client.cookies["sessionid"] = "forged-or-copied"
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute(f"SET ROLE {role}")
+            for page in pages:
+                response = client.get(page)
+                self.assertIn(response.status_code, {200, 404}, page)
+                self.assertNotContains(
+                    response, "redaktor-ukryty", status_code=response.status_code
+                )
+            with connection.cursor() as cursor:
+                for table in public_db.private_tables():
+                    if table == AIDraft._meta.db_table:
+                        with self.assertRaises(ProgrammingError), transaction.atomic():
+                            cursor.execute(f'SELECT output FROM "{table}" LIMIT 1')
+                        continue
+                    with self.assertRaises(ProgrammingError, msg=table), transaction.atomic():
+                        cursor.execute(f'SELECT 1 FROM "{table}" LIMIT 1')
+                with self.assertRaises(InternalError), transaction.atomic():
+                    cursor.execute("SET LOCAL transaction_read_only = on")
+                    cursor.execute(f'UPDATE "{Source._meta.db_table}" SET name = name')
+        finally:
+            with connection.cursor() as cursor:
+                cursor.execute("RESET ROLE")
+                cursor.execute(f"DROP OWNED BY {role}")
+                cursor.execute(f"DROP ROLE {role}")
+
+    def test_public_role_command_is_dry_by_default(self):
+        def role_state():
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT rolconfig FROM pg_roles WHERE rolname = %s", [public_db.ROLE]
+                )
+                return cursor.fetchall()
+
+        before = role_state()
+        out = io.StringIO()
+        call_command("public_db_role", stdout=out)
+        self.assertIn("GRANT SELECT ON ALL TABLES", out.getvalue())
+        self.assertIn('REVOKE ALL ON TABLE "auth_user"', out.getvalue())
+        self.assertIn("Dry run", out.getvalue())
+        self.assertEqual(role_state(), before)

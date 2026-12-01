@@ -9,6 +9,8 @@ DATA_STORAGE_MAX_BYTES = 15_000_000_000
 DATA_AUTO_MAX_BYTES = 5 * 1024 * 1024
 DATA_MANUAL_MAX_BYTES = 50 * 1024 * 1024
 LOCAL_AI_ENABLED = os.environ.get("LOCAL_AI_ENABLED") == "1"
+# Set only by config.settings.public: the read-only server behind the internet tunnel.
+PUBLIC_READ_ONLY = False
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY", "")
@@ -28,6 +30,7 @@ MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
     "core.security.BrowserProtectionMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",
+    "core.security.PublicReadOnlyMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
@@ -48,6 +51,7 @@ TEMPLATES = [
                 "django.template.context_processors.request",
                 "django.contrib.auth.context_processors.auth",
                 "django.contrib.messages.context_processors.messages",
+                "core.security.public_mode",
             ]
         },
     }

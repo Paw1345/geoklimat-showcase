@@ -87,6 +87,22 @@ class PublicationTests(TestCase):
         self.assertEqual(item.versions.count(), 3)
         self.assertIn("summary", item.versions.first().changed_fields)
 
+    def test_history_marks_cleared_description_but_not_a_title_change(self):
+        item = self.item(summary="Opis początkowy")
+        item.title = "Nowy tytuł"
+        item.save(update_fields=["title"])
+        enrich(item)
+        path = f"/items/{item.pk}/"
+        self.assertNotContains(self.client.get(path), "Zmieniono opis.")
+
+        item.summary = ""
+        item.save(update_fields=["summary"])
+        enrich(item)
+        page = self.client.get(path)
+        self.assertContains(page, "Zmieniono opis.", count=1)
+        self.assertContains(page, "<dd>Brak zapisanego opisu.</dd>", html=True)
+        self.assertContains(page, "<dd>Opis początkowy</dd>", html=True, count=2)
+
     def test_candidate_review_and_stale_guard(self):
         left = self.item()
         right = self.item(self.b, title=left.title + " — komunikat")
@@ -131,6 +147,15 @@ class PublicationTests(TestCase):
         self.assertEqual(len(self.client.get("/").context["items"]), 1)
         self.assertEqual(len(self.client.get("/?source=b").context["items"]), 1)
         self.assertEqual(self.client.get("/items/999999/").status_code, 404)
+
+    def test_history_keeps_saved_publisher_when_channel_organization_changes(self):
+        item = self.item()
+        self.a.organization = "Nowa instytucja"
+        self.a.save(update_fields=["organization"])
+        page = self.client.get(f"/items/{item.pk}/")
+        self.assertContains(page, "Bieżący kanał źródłowy: A (Nowa instytucja).")
+        self.assertContains(page, "Instytucja zapisana jako wydawca: A.")
+        self.assertContains(page, "Podczas normalizacji GeoKlimat zapisuje tu organizację kanału.")
 
     def test_confirm_primary(self):
         item = self.item()

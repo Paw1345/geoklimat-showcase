@@ -1,0 +1,7 @@
+{% if alert_email_enabled %}
+<p>Wysyłka kopii podsumowań e-mailem jest włączona w ustawieniach serwisu.
+{% if alert_email_console %}W tym środowisku kopie podsumowań trafiają do konsoli.{% endif %}
+{% if not user.email %}Na Twoim koncie brakuje adresu e-mail do wysyłki.{% endif %}</p>
+{% else %}
+<p>Wysyłka kopii podsumowań e-mailem jest wyłączona w ustawieniach serwisu.</p>
+{% endif %}

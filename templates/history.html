@@ -3,6 +3,8 @@
 <title>Historia — {{ item.title }}</title>
 <style>body{font:17px/1.6 system-ui,sans-serif;background:#f4f6f1;color:#16392f;margin:0}main{max-width:1000px;margin:auto;padding:0 32px 32px}main:focus{outline:none}a{color:#176448}article{background:white;padding:24px;margin:20px 0;border-radius:12px}dd{overflow-wrap:anywhere;margin:0 0 16px}dt{font-weight:bold}</style>{% include "partials/site_styles.html" %}</head>
 <body>{% include "partials/site_nav.html" %}<main id="tresc" tabindex="-1"><h1>{{ item.title }}</h1>
+<p>Bieżący kanał źródłowy: {{ item.source.name }}{% if item.source.organization %} ({{ item.source.organization }}){% endif %}.</p>
+{% if item.publisher %}<p>Instytucja zapisana jako wydawca: {{ item.publisher }}. Podczas normalizacji GeoKlimat zapisuje tu organizację kanału.</p>{% else %}<p>Wydawca: niepodany.</p>{% endif %}
 {% if item.source.config.mode == 'copernicus_wms' and item.metadata.service == 'WMS' %}
 {% include "partials/copernicus_wms.html" %}
 {% endif %}
@@ -217,12 +219,25 @@ Map, geometrii, rastrów i podstron nie pobrano. Odnośnik źródłowy prowadzi 
 <blockquote>{{ item.metadata.related_description.excerpt }}</blockquote>
 <p>Fragment innej publikacji wskazanej przez tę stronę katalogową, maks. 600 znaków. Pobrano {{ item.metadata.related_description.fetched_at }}. Nie jest opisem katalogu ani pełnym dokumentem; nie jest przekazywany automatycznie do AI. Nie potwierdza, że konsultacje nadal trwają. Brak automatycznego odświeżania.</p>
 {% endif %}
-<p>Wydawca: {{ item.publisher }}. Autorzy: {{ item.authors|join:", "|default:"niepodani" }}. Dokładność daty: {{ item.date_precision }}.</p>
+<p>Autorzy: {{ item.authors|join:", "|default:"niepodani" }}. Dokładność daty: {{ item.date_precision }}.</p>
 {% if item.classification %}<h2>Dlaczego ta klasyfikacja?</h2><p>{{ item.classification.state_label }} · {{ item.classification.kind }}. Punkty dopasowania: {{ item.classification.score }}/100 (nie prawdopodobieństwo). Reguły: {{ item.classification.rule_version }}.</p><p>{{ item.classification.topic_labels|join:" · " }}</p><ul>{% for reason in item.classification.evidence %}<li>{{ reason.topic }} {{ reason.rule }}: {{ reason.match }} {{ reason.explanation }} {% if reason.field %}({{ reason.field }}){% endif %}</li>{% endfor %}</ul>{% if item.classification.manual_state %}<p>Decyzja redakcyjna: {{ item.classification.review_note }}. Ma pierwszeństwo przed oceną automatyczną.</p>{% endif %}<p>Klasyfikacja dotyczy tytułu i fragmentu; nie potwierdza statusu prawnego ani wejścia w życie.</p>{% endif %}
 <h2>Powiązane rekordy</h2><p>{{ item.publication.primary_note }}</p>
 <ul>{% for member in members %}<li><a href="{% url 'item_history' member.pk %}">{{ member.source.name }} — {{ member.title }}</a></li>{% endfor %}</ul>
 <h2>Historia tego rekordu</h2><p>Przechowujemy metadane i pobrany fragment, nie pełne archiwum strony. Wersja bazowa przedstawia stan w chwili uruchomienia historii.</p>
 {% if legal_links %}<h2>Procesy i terminy</h2><ul>{% for link in legal_links %}<li><a href="{% url 'legal_detail' link.process_id %}">{{ link.process.identifier }} — {{ link.process.title }}</a> · {{ link.get_origin_display }}{% if not link.is_current %} · źródło zmienione — do kontroli{% endif %}</li>{% endfor %}</ul>{% endif %}
-{% for version in versions %}<article><h3>Wersja {{ version.number }} · {{ version.observed_at|date:"d.m.Y H:i" }}</h3><p>Tryb: {{ version.origin }}. Zmienione pola: {{ version.changed_fields|join:", " }}</p><details><summary>Stan zapisany w tej wersji</summary><dl>{% for key,value in version.snapshot.items %}<dt>{{ key }}</dt><dd>{{ value }}</dd>{% endfor %}</dl></details></article>{% empty %}<p>Rekord oczekuje na normalizację.</p>{% endfor %}
+{% for version in versions %}
+<article>
+  <h3>Wersja {{ version.number }} · {{ version.observed_at|date:"d.m.Y H:i" }}</h3>
+  {% if version.number == 1 %}<p>Pierwszy zapis rekordu.</p>{% elif "summary" in version.changed_fields %}<p>Zmieniono opis.</p>{% endif %}
+  <p>Tryb: {{ version.origin }}.{% if version.number > 1 %} Zmienione pola: {{ version.changed_fields|join:", " }}{% endif %}</p>
+  <details>
+    <summary>Stan zapisany w tej wersji</summary>
+    <dl>{% for key,value in version.snapshot.items %}
+      {% if key == "summary" %}<dt>Opis</dt><dd>{{ value|default:"Brak zapisanego opisu." }}</dd>
+      {% else %}<dt>{{ key }}</dt><dd>{{ value }}</dd>{% endif %}
+    {% endfor %}</dl>
+  </details>
+</article>
+{% empty %}<p>Rekord oczekuje na normalizację.</p>{% endfor %}
 <nav aria-label="Strony historii">{% if versions.has_previous %}<a href="?page={{ versions.previous_page_number }}">Nowsze</a>{% endif %} Strona {{ versions.number }} / {{ versions.paginator.num_pages }} {% if versions.has_next %}<a href="?page={{ versions.next_page_number }}">Starsze</a>{% endif %}</nav>
 </main>{% include "partials/site_footer.html" %}</body></html>

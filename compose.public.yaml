@@ -1,0 +1,54 @@
+# Public read-only server for the internet tunnel (Tailscale Funnel -> 127.0.0.1:8080).
+# Runs next to the local stack and shares its database:
+#   docker compose -f compose.yaml -f compose.public.yaml up -d --build web-public
+# Needs in .env: POSTGRES_PUBLIC_PASSWORD (random) for the read-only role geoklimat_public,
+# created with `python manage.py public_db_role --apply` (rerun after every migration), and
+# in .env.public: DJANGO_SECRET_KEY (random, >= 50 characters) and DJANGO_ALLOWED_HOSTS.
+# Admin, login and every editor/staff page stay on the local server only.
+services:
+  web-public:
+    build:
+      context: .
+      target: production
+    env_file: .env.public
+    environment:
+      DJANGO_SETTINGS_MODULE: config.settings.public
+      POSTGRES_DB: ${POSTGRES_DB:-geoklimat}
+      POSTGRES_USER: geoklimat_public
+      POSTGRES_PASSWORD: ${POSTGRES_PUBLIC_PASSWORD:?set POSTGRES_PUBLIC_PASSWORD in .env}
+      POSTGRES_HOST: db
+      POSTGRES_PORT: 5432
+    command:
+      - gunicorn
+      - config.wsgi:application
+      - --bind=0.0.0.0:8000
+      - --workers=2
+      - --threads=4
+      - --timeout=30
+      - --graceful-timeout=20
+      - --max-requests=2000
+      - --max-requests-jitter=200
+      - --limit-request-line=4094
+      - --limit-request-fields=50
+      - --access-logfile=-
+      - --error-logfile=-
+    ports:
+      - "127.0.0.1:8080:8000"
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    # Load from the internet must not starve the PC or the local stack.
+    mem_limit: 1g
+    cpus: 1.5
+    pids_limit: 256
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os, urllib.request; r=urllib.request.Request('http://127.0.0.1:8000/health/live/', headers={'Host': os.environ['DJANGO_ALLOWED_HOSTS'].split(',')[0]}); urllib.request.urlopen(r, timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3

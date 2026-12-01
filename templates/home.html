@@ -49,7 +49,8 @@
     · <a href="/data/">Pomiary i GIS</a>
     {% if perms.ingestion.edit_change_threads %} · <a href="{% url 'ai_catalog' %}">Szkice AI</a>{% endif %}
   </aside>
-  <h2>Ostatnio pozyskane informacje</h2>
+  <h2>Najnowsze publikacje</h2>
+  <p>Od najnowszej daty publikacji. Rekordy bez daty publikacji są na końcu listy.</p>
   <form method="get">
     {{ scope_form.record_scope.errors }}
     <label for="{{ scope_form.record_scope.id_for_label }}">{{ scope_form.record_scope.label }}</label>

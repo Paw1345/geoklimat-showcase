@@ -19,6 +19,12 @@ WORKBOOK = Path(settings.BASE_DIR) / "data/GeoKlimat_EPIC0_Master_Source_Registr
 
 
 class RegistryTests(TestCase):
+    def test_workbook_before_first_import(self):
+        response = self.client.get("/registry/workbook/?sheet=Taxonomy")
+        self.assertContains(response, "Arkusze będą dostępne po pierwszym imporcie rejestru.")
+        self.assertNotContains(response, 'id="sheet"')
+        self.assertNotContains(response, "SHA-256")
+
     def test_activate_only_fresh_audited_public_channels(self):
         from datetime import timedelta
 

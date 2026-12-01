@@ -163,10 +163,50 @@ class AlertTests(TestCase):
         own.refresh_from_db()
         self.assertIsNone(own.read_at)
         self.assertEqual(self.client.get(f"/alerts/{own.pk}/read/").status_code, 405)
+        detail_link = f'href="/alerts/{own.pk}/"'
+        self.assertContains(self.client.get("/alerts/?unread=1"), detail_link)
         self.client.post(f"/alerts/{own.pk}/read/", {"user": self.other.pk})
         own.refresh_from_db()
         self.assertIsNotNone(own.read_at)
-        self.assertNotContains(self.client.get("/alerts/?unread=1"), own.title)
+        unread = self.client.get("/alerts/?unread=1")
+        self.assertEqual(unread.context["unread_count"], 0)
+        self.assertNotContains(unread, detail_link)
+        self.assertContains(unread, "Brak nieprzeczytanych alertów.")
+        self.assertContains(self.client.get("/alerts/"), detail_link)
+
+    def test_digest_email_status_in_inbox_and_preferences(self):
+        self.client.force_login(self.user)
+        on = "Wysyłka kopii podsumowań e-mailem jest włączona w ustawieniach serwisu."
+        off = "Wysyłka kopii podsumowań e-mailem jest wyłączona w ustawieniach serwisu."
+        missing_email = "Na Twoim koncie brakuje adresu e-mail do wysyłki."
+        console = "W tym środowisku kopie podsumowań trafiają do konsoli."
+        for enabled, email, backend in (
+            (False, "", "console"),
+            (True, "", "smtp"),
+            (True, "reader@example.org", "smtp"),
+            (True, "reader@example.org", "console"),
+        ):
+            self.user.email = email
+            self.user.save(update_fields=["email"])
+            with self.settings(
+                ALERT_EMAIL_ENABLED=enabled,
+                EMAIL_BACKEND=f"django.core.mail.backends.{backend}.EmailBackend",
+            ):
+                for path in ("/alerts/", "/alerts/preferences/"):
+                    with self.subTest(path=path, enabled=enabled, email=email, backend=backend):
+                        response = self.client.get(path)
+                        self.assertContains(response, on if enabled else off)
+                        self.assertNotContains(response, off if enabled else on)
+                        check = (
+                            self.assertContains if enabled and not email else self.assertNotContains
+                        )
+                        check(response, missing_email)
+                        check = (
+                            self.assertContains
+                            if enabled and backend == "console"
+                            else self.assertNotContains
+                        )
+                        check(response, console)
 
     def test_preferences_readonly_validated_and_owner_scoped(self):
         self.client.force_login(self.user)

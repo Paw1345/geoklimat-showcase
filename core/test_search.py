@@ -97,6 +97,11 @@ class SearchTests(TestCase):
         self.assertEqual(self.results(sort="oldest"), [first, second, unknown])
         self.assertEqual(self.results(sort="newest"), [second, first, unknown])
         self.assertEqual(self.results(date_from="2026-01-02", date_to="2026-01-02"), [second])
+        # Without a query, the default (relevance) order falls back to newest publication.
+        self.assertEqual(self.results(), [second, first, unknown])
+        # A far-future date (source typo) sorts with undated records, newest pk first.
+        typo = self.item("Literówka", published_at=datetime(2926, 7, 28, tzinfo=UTC))
+        self.assertEqual(self.results(sort="newest"), [second, first, typo, unknown])
 
     def test_invalid_inputs_are_visible_errors(self):
         for params in (

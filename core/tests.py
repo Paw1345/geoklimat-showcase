@@ -40,6 +40,46 @@ class FoundationTests(TestCase):
         self.assertEqual(Client(enforce_csrf_checks=True).post("/admin/login/").status_code, 403)
 
 
+class HomeOrderTests(TestCase):
+    """[USER 2026-11-14] Home list: newest publication on top, undated records last."""
+
+    def test_home_orders_by_publication_date_not_fetch_time(self):
+        from datetime import UTC, datetime
+
+        from ingestion.models import Item, Source
+
+        source = Source.objects.create(
+            slug="news",
+            name="News",
+            organization="GIOŚ",
+            adapter="rss",
+            url="https://example.org/",
+            language="pl",
+        )
+
+        def item(title, published, seen):
+            return Item.objects.create(
+                source=source,
+                external_id=title,
+                title=title,
+                url="https://example.org/" + title,
+                published_at=published,
+                first_seen_at=seen,
+            )
+
+        day = lambda d: datetime(2026, 1, d, tzinfo=UTC)  # noqa: E731
+        old_fetched_last = item("stary", day(1), day(20))
+        newest = item("najnowszy", day(10), day(11))
+        middle = item("sredni", day(5), day(12))
+        undated = item("bez-daty", None, day(25))
+        typo = item("literowka", datetime(2926, 7, 28, tzinfo=UTC), day(2))
+        response = self.client.get("/")
+        self.assertEqual(
+            list(response.context["items"]), [newest, middle, old_fetched_last, undated, typo]
+        )
+        self.assertContains(response, "Najnowsze publikacje")
+
+
 class AccessibilityLayoutTests(TestCase):
     """S8: shared navigation, skip link and keyboard-reachable regions."""
 
@@ -72,11 +112,43 @@ class AccessibilityLayoutTests(TestCase):
         self.assertNotContains(response, 'href="/collections/"')
         self.assertNotContains(response, "Gotowość rejestru")
 
+    def test_registry_before_first_import(self):
+        response = self.client.get("/registry/", {"q": "GIOŚ"})
+        self.assertContains(response, "Źródła pojawią się po pierwszym imporcie rejestru.")
+        self.assertNotContains(response, 'name="q"')
+        self.assertNotContains(response, "<table")
+        self.assertNotContains(response, "Wyczyść filtry")
+
+
+class RegistryPageTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        from ingestion.models import RegistryEntry, RegistryRelease
+
+        release = RegistryRelease.objects.create(filename="zrodla.xlsx", sha256="a" * 64, sheets={})
+        RegistryEntry.objects.create(
+            registry_id=1,
+            release=release,
+            organization="GIOŚ",
+            name="Komunikaty",
+            master={},
+            technical={},
+        )
+
     def test_registry_page_has_title_and_focusable_table_region(self):
         response = self.client.get("/registry/")
         self.assertContains(response, "<title>Rejestr źródeł — GeoKlimat</title>", html=False)
         self.assertContains(response, 'role="region" aria-label="Pozycje rejestru', html=False)
         self.assertContains(response, '<th scope="col">ID</th>', html=False)
+        self.assertContains(response, "GIOŚ — Komunikaty")
+
+    def test_unmatched_filters_offer_a_return_to_all_sources(self):
+        response = self.client.get("/registry/", {"q": "Brakujące źródło"})
+        self.assertContains(response, "zrodla.xlsx")
+        self.assertContains(response, "Brak źródeł spełniających wybrane kryteria.")
+        self.assertContains(response, '<a href="/registry/">Wyczyść filtry</a>', html=True)
+        self.assertContains(response, 'value="Brakujące źródło"')
+        self.assertNotContains(response, "<table")
 
     def test_registry_filters_have_polish_labels(self):
         response = self.client.get("/registry/")

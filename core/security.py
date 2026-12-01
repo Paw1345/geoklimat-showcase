@@ -1,8 +1,10 @@
 from datetime import timedelta
 from ipaddress import ip_address
 
+from django.conf import settings
 from django.db import DatabaseError, transaction
-from django.http import HttpResponse
+from django.http import HttpResponse, HttpResponseNotAllowed, HttpResponseNotFound
+from django.urls import Resolver404, resolve
 from django.utils import timezone
 from django.utils.crypto import salted_hmac
 from django.utils.deprecation import MiddlewareMixin
@@ -78,3 +80,67 @@ class LoginRateMiddleware(MiddlewareMixin):
             response["Retry-After"] = str(wait)
         response["Cache-Control"] = "no-store"
         return response
+
+
+# Routes the public, read-only server may answer. Everything else (login, admin, editor,
+# staff and any POST) answers 404/405 there; core/test_security.py keeps this in step
+# with the ACCESS table so a new route is never public by accident.
+PUBLIC_ROUTES = frozenset(
+    {
+        "home",
+        "information",
+        "search",
+        "legal_catalog",
+        "legal_detail",
+        "legal_deadlines",
+        "change_catalog",
+        "change_detail",
+        "data_catalog",
+        "data_coverage",
+        "data_detail",
+        "data_download",
+        "prtr_search",
+        "crfop_search",
+        "mwp_search",
+        "funding_local_search",
+        "registry",
+        "registry_sheet",
+        "registry_detail",
+        "item_history",
+        "live",
+        "ready",
+    }
+)
+
+
+class PublicReadOnlyMiddleware:
+    """Active only when settings.PUBLIC_READ_ONLY: the server published to the internet."""
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+        self.enabled = getattr(settings, "PUBLIC_READ_ONLY", False)
+
+    def __call__(self, request):
+        if not self.enabled:
+            return self.get_response(request)
+        if request.method not in {"GET", "HEAD"}:
+            return HttpResponseNotAllowed(["GET", "HEAD"])
+        # Every visitor is anonymous: no session or account lookup reaches the database.
+        request.COOKIES = {}
+        try:
+            name = resolve(request.path_info).url_name
+        except Resolver404:
+            name = None
+        if name not in PUBLIC_ROUTES:
+            response = HttpResponseNotFound(
+                "Nie znaleziono.", content_type="text/plain; charset=utf-8"
+            )
+        else:
+            response = self.get_response(request)
+        # The tunnel serves only HTTPS, but Django cannot see that (no trusted header).
+        response.setdefault("Strict-Transport-Security", "max-age=31536000")
+        return response
+
+
+def public_mode(request):
+    return {"public_read_only": getattr(settings, "PUBLIC_READ_ONLY", False)}

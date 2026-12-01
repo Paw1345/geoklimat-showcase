@@ -1,4 +1,5 @@
 from django import forms
+from django.conf import settings
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.views import redirect_to_login
 from django.core.exceptions import ValidationError
@@ -113,10 +114,10 @@ def catalog(request):
 @never_cache
 def detail(request, pk):
     thread = get_object_or_404(ChangeThread.objects.select_related("process"), pk=pk)
+    # The public server neither shows nor may read account names (core/public_db.py).
+    related = ("item",) if settings.PUBLIC_READ_ONLY else ("item", "author")
     items = thread_items(thread)
-    impact = (
-        thread.impacts.filter(superseded_at__isnull=True).select_related("item", "author").first()
-    )
+    impact = thread.impacts.filter(superseded_at__isnull=True).select_related(*related).first()
     impact_current = bool(
         impact
         and impact.item_hash == impact.item.content_hash
@@ -142,10 +143,10 @@ def detail(request, pk):
                 impact and AIDraft.objects.filter(impact=impact, state="approved").exists()
             ),
             "history": Paginator(
-                thread.impacts.select_related("item", "author").order_by("-pk"), 10
+                thread.impacts.select_related(*related).order_by("-pk"), 10
             ).get_page(request.GET.get("history")),
             "decisions": Paginator(
-                thread.decisions.select_related("item", "author").order_by("-pk"), 10
+                thread.decisions.select_related(*related).order_by("-pk"), 10
             ).get_page(request.GET.get("decisions")),
             "watching": request.user.is_authenticated
             and ThreadWatch.objects.filter(user=request.user, thread=thread, active=True).exists(),

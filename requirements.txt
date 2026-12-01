@@ -7,9 +7,9 @@ sqlparse==0.6.0
 packaging==26.3
 beautifulsoup4==4.15.0
 feedparser==6.0.14
-pypdf==6.19.0
+pypdf==6.21.4
 feedparser-sgmllib==2.1.0
-soupsieve==2.9.2
+soupsieve==4.1
 typing-extensions==4.16.0
 shapely==2.1.2
 numpy==2.5.3

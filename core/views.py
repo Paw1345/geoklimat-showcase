@@ -3,11 +3,12 @@ import logging
 from django.core.paginator import Paginator
 from django.db import DatabaseError, connection
 from django.db.models import Case, F, IntegerField, OuterRef, Prefetch, Q, Subquery, Value, When
-from django.http import Http404, JsonResponse
+from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, render
 from django.views.decorators.http import require_GET
 
 from core.content_scope import ContentScopeForm, filter_content
+from core.search import plausible_published_at
 from ingestion.models import Classification, Item, RegistryEntry, RegistryRelease, Source
 from ingestion.taxonomy import MASTER_TOPICS
 
@@ -60,6 +61,10 @@ def home(request):
         .values("pk")[:1]
     )
     items = items.filter(Q(publication__isnull=True) | Q(pk=Subquery(representative)))
+    # [USER 2026-11-14] Newest publication first; undated records go last, by fetch time.
+    items = items.annotate(sort_date=plausible_published_at()).order_by(
+        F("sort_date").desc(nulls_last=True), "-first_seen_at", "-pk"
+    )
     page = Paginator(items, 30).get_page(request.GET.get("page"))
     query = request.GET.copy()
     query.pop("page", None)
@@ -200,7 +205,7 @@ def registry_detail(request, pk):
 def registry_sheet(request):
     release = RegistryRelease.objects.order_by("-imported_at").first()
     if not release:
-        raise Http404
+        return render(request, "registry_sheet.html", {"release": None})
     name = request.GET.get("sheet", "Summary")
     if name not in release.sheets:
         name = "Summary"

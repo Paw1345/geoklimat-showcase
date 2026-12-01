@@ -1,0 +1,11 @@
+{
+  "name": "geoklimat-e2e",
+  "private": true,
+  "description": "Playwright checks of the main GeoKlimat paths",
+  "scripts": {
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "playwright": "1.63.0"
+  }
+}

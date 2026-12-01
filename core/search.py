@@ -1,13 +1,26 @@
+from datetime import timedelta
+
 from django import forms
 from django.contrib.postgres.search import SearchQuery, SearchRank
 from django.core.paginator import Paginator
-from django.db.models import F, FloatField, OuterRef, Q, Subquery, Value
+from django.db.models import Case, DateTimeField, F, FloatField, OuterRef, Q, Subquery, Value, When
 from django.shortcuts import render
+from django.utils import timezone
 from django.views.decorators.http import require_GET
 
 from core.content_scope import ContentScopeForm, filter_content
 from ingestion.models import Classification, Item, RegistryEntry, Source
 from ingestion.taxonomy import MASTER_TOPICS
+
+
+def plausible_published_at():
+    """Publication date for sorting; a date more than a day ahead is a source typo, not news."""
+    limit = timezone.now() + timedelta(days=1)
+    return Case(
+        When(published_at__lte=limit, then=F("published_at")),
+        default=None,
+        output_field=DateTimeField(),
+    )
 
 
 class SearchForm(ContentScopeForm):
@@ -131,11 +144,12 @@ def search_items(data):
     )
     items = items.filter(Q(publication__isnull=True) | Q(pk=Subquery(member)))
     sort = data.get("sort") or "relevance"
+    items = items.annotate(sort_date=plausible_published_at())
     orders = {
-        "newest": [F("published_at").desc(nulls_last=True), "-pk"],
-        "oldest": [F("published_at").asc(nulls_last=True), "pk"],
+        "newest": [F("sort_date").desc(nulls_last=True), "-pk"],
+        "oldest": [F("sort_date").asc(nulls_last=True), "pk"],
         "collected": ["-first_seen_at", "-pk"],
-        "relevance": ["-rank", "-first_seen_at", "-pk"],
+        "relevance": ["-rank", F("sort_date").desc(nulls_last=True), "-first_seen_at", "-pk"],
     }
     return items.order_by(*orders[sort])
 

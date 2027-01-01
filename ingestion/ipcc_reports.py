@@ -15,6 +15,15 @@ NOTE = (
     "dzienną datą publikacji ani potwierdzeniem dostępności raportu. "
     "Bez PDF, stron szczegółowych i pełnego archiwum."
 )
+# 2026-12-07 [USER]: /reports/ answers Cloudflare 403 to every automated client; the owner
+# chose the official RSS feed (allowed by robots.txt) instead.
+FEED_URL = "https://www.ipcc.ch/feed/"
+FEED_CONFIG = {"strict_endpoint": True}
+FEED_NOTE = (
+    "Oficjalny kanał RSS IPCC (aktualności, w tym zapowiedzi i publikacje raportów), co 24h. "
+    "Zastępuje katalog /reports/, który od 2026-11 blokuje pobieranie (HTTP 403). "
+    "Bez PDF, stron szczegółowych i pełnego archiwum."
+)
 MONTHS = (
     "January February March April May June July August September October November December"
 ).split()

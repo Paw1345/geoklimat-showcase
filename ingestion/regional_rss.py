@@ -11,6 +11,9 @@ PROFILES = {
     82: {
         "home": "https://www.wroclaw.wios.gov.pl/",
         "title": "Wojewódzki Inspektorat Ochrony Środowiska we Wrocławiu",
+        # Reviewed 2026-12-06: official notices are published under "Komunikaty".
+        # Validation only; stored metadata keeps its earlier shape.
+        "allowed_categories": {"Aktualności", "Komunikaty"},
     },
     94: {
         "home": "https://kielce.wios.gov.pl",
@@ -39,6 +42,10 @@ PROFILES = {
         "home": "https://wfosigw.olsztyn.pl",
         "title": "WFOSiGW",
         "dated_path": True,
+        # Reviewed 2026-12-06: advisory news is "Doradztwo"; "Inne" holds office
+        # closure notices, which are not news records.
+        "allowed_categories": {"Aktualności", "Doradztwo"},
+        "skipped_categories": {"Inne"},
     },
 }
 NOTE = (
@@ -108,11 +115,13 @@ def parse_feed(source, feed, response):
         # Known non-news categories pass identity checks but are not news records;
         # any other unknown category still fails the whole batch.
         skipped = bool(categories) and categories <= p.get("skipped_categories", set())
-        category_valid = skipped or (
-            bool(categories) and categories <= p["categories"]
-            if "categories" in p
-            else "Aktualności" in categories
-        )
+        if "categories" in p:
+            category_valid = bool(categories) and categories <= p["categories"]
+        elif "allowed_categories" in p:
+            category_valid = bool(categories) and categories <= p["allowed_categories"]
+        else:
+            category_valid = "Aktualności" in categories
+        category_valid = skipped or category_valid
         if (
             parts.scheme != "https"
             or parts.netloc != host

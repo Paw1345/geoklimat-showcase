@@ -67,12 +67,15 @@ def fetch_catalogue(source, client):
 
 def collect_catalogue(source, client, *, allow_partial=False, audit_partial=False):
     """Collect once; partial mode is internal and is not wired to ingestion."""
-    expected_config = PARTIAL_CONFIG if audit_partial else CONFIG
-    if (
-        source.url != URL
-        or source.config != expected_config
-        or (audit_partial and not allow_partial)
-    ):
+    # The worker runs an enabled partial profile (2026-12-07); strict stays strict.
+    expected = (
+        [PARTIAL_CONFIG]
+        if audit_partial
+        else [CONFIG, PARTIAL_CONFIG]
+        if allow_partial
+        else [CONFIG]
+    )
+    if source.url != URL or source.config not in expected or (audit_partial and not allow_partial):
         raise FetchError("Unreviewed Marine catalogue profile")
     if allow_partial and (
         source.adapter != "stac"

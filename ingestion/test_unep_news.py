@@ -114,6 +114,43 @@ class UnepParserTests(SimpleTestCase):
             with self.assertRaises(FetchError):
                 self.perform(body)
 
+    def test_front_controller_prefix_and_statement_kind_2026_12(self):
+        plain = card(slug="record-0", kind="Press release")
+        routed = plain.replace(
+            'href="/en/news-and-stories/', 'href="/index%2Ephp/en/news-and-stories/'
+        )
+        self.assertNotEqual(routed, plain)
+        entries = self.perform(page([routed]))[0]
+        self.assertEqual(
+            [(e.key, e.url) for e in entries],
+            [(e.key, e.url) for e in self.perform(page([plain]))[0]],
+        )
+        statement = self.perform(page([card(slug="closing", kind="Statement")]))[0][0]
+        self.assertEqual(
+            statement.url, "https://www.unep.org/en/news-and-stories/statement/closing"
+        )
+        for prefix in ("/index.php", "/index%2Ephp/index%2Ephp", "/other"):
+            bad = plain.replace(
+                'href="/en/news-and-stories/', f'href="{prefix}/en/news-and-stories/'
+            )
+            with self.subTest(prefix=prefix), self.assertRaises(FetchError):
+                self.perform(page([bad]))
+
+    def test_photo_credit_link_in_image_caption_is_ignored(self):
+        row = card(slug="record-0")
+        credited = row.replace(
+            'alt="x"/></div>',
+            'alt="x"/><a href="https://pixabay.com/photos/x/">Credit</a></div>',
+        )
+        self.assertNotEqual(credited, row)
+        self.assertEqual(
+            [entry.key for entry in self.perform(page([credited]))[0]],
+            [entry.key for entry in self.perform(page([row]))[0]],
+        )
+        two_credits = credited.replace("Credit</a>", "Credit</a><a href='/y'>Y</a>")
+        with self.assertRaises(FetchError):
+            self.perform(page([two_credits]))
+
     def test_card_without_date_tag_title_or_with_two_links_fails_closed(self):
         row = card()
         cases = {
@@ -123,9 +160,9 @@ class UnepParserTests(SimpleTestCase):
             "two links": row.replace(
                 "</h3>", '</h3><a href="/en/news-and-stories/story/extra">Extra</a>'
             ),
-            "image link": row.replace(
-                "<img", '<a href="/en/news-and-stories/story/i"><img'
-            ).replace('alt="x"/>', 'alt="x"/></a>'),
+            "summary link": row.replace(
+                "Summary text.", '<a href="/en/news-and-stories/story/i">Summary</a>'
+            ),
             "not a news node": row.replace("node--type-news", "node--type-page"),
         }
         for name, bad in cases.items():

@@ -1,0 +1,113 @@
+# GeoKlimat on a single cloud server (docs/CLOUD.md). Runs on its own, without the PC:
+#   docker compose -f compose.cloud.yaml --env-file .env.cloud up -d --build
+# Nothing listens on a public interface. The internet reaches only web-public through
+# Tailscale Funnel (`tailscale funnel --bg 18080`); the full app with admin is opened by
+# the owner through `ssh -L 8001:127.0.0.1:8001`. Secrets live in .env.cloud (never in Git).
+# After every migration: `... exec web python manage.py public_db_role --apply`.
+name: geoklimat-cloud
+x-app: &app
+  build:
+    context: .
+    target: production
+  restart: unless-stopped
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+  read_only: true
+  tmpfs:
+    - /tmp
+  depends_on:
+    db:
+      condition: service_healthy
+x-db-env: &db-env
+  POSTGRES_DB: ${POSTGRES_DB:-geoklimat}
+  POSTGRES_HOST: db
+  POSTGRES_PORT: 5432
+x-healthcheck: &healthcheck
+  test: ["CMD", "python", "-c", "import os, urllib.request; r=urllib.request.Request('http://127.0.0.1:8000/health/live/', headers={'Host': os.environ['DJANGO_ALLOWED_HOSTS'].split(',')[0]}); urllib.request.urlopen(r, timeout=3)"]
+  interval: 30s
+  timeout: 5s
+  retries: 3
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-geoklimat}
+      POSTGRES_USER: ${POSTGRES_USER:-geoklimat}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env.cloud}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./backups:/backups
+      - ./scripts:/scripts:ro
+    shm_size: 256m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 10s
+      timeout: 3s
+      retries: 15
+  web:
+    <<: *app
+    environment:
+      <<: *db-env
+      DJANGO_SETTINGS_MODULE: config.settings.cloud_admin
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?set DJANGO_SECRET_KEY in .env.cloud}
+      DJANGO_ALLOWED_HOSTS: localhost,127.0.0.1
+      POSTGRES_USER: ${POSTGRES_USER:-geoklimat}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_PUBLIC_PASSWORD: ${POSTGRES_PUBLIC_PASSWORD:?set POSTGRES_PUBLIC_PASSWORD in .env.cloud}
+    ports:
+      - "127.0.0.1:8001:8000"
+    mem_limit: 768m
+    healthcheck: *healthcheck
+  worker:
+    <<: *app
+    command: python manage.py ingestion_worker
+    # SIGTERM finishes the current channel/page; also applies to `up -d` recreation.
+    stop_grace_period: 120s
+    environment:
+      <<: *db-env
+      DJANGO_SETTINGS_MODULE: config.settings.cloud_admin
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY}
+      DJANGO_ALLOWED_HOSTS: localhost,127.0.0.1
+      POSTGRES_USER: ${POSTGRES_USER:-geoklimat}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      WORKER_HEARTBEAT_URL: ${WORKER_HEARTBEAT_URL:-}
+      ALERT_EMAIL_ENABLED: ${ALERT_EMAIL_ENABLED:-}
+      SITE_URL: ${SITE_URL:-}
+      EMAIL_HOST: ${EMAIL_HOST:-}
+      EMAIL_PORT: ${EMAIL_PORT:-587}
+      EMAIL_HOST_USER: ${EMAIL_HOST_USER:-}
+      EMAIL_HOST_PASSWORD: ${EMAIL_HOST_PASSWORD:-}
+      DEFAULT_FROM_EMAIL: ${DEFAULT_FROM_EMAIL:-geoklimat@localhost}
+    mem_limit: 1536m
+  web-public:
+    <<: *app
+    environment:
+      <<: *db-env
+      DJANGO_SETTINGS_MODULE: config.settings.public
+      DJANGO_SECRET_KEY: ${PUBLIC_SECRET_KEY:?set PUBLIC_SECRET_KEY in .env.cloud}
+      DJANGO_ALLOWED_HOSTS: ${PUBLIC_HOST:?set PUBLIC_HOST (the ts.net name) in .env.cloud}
+      POSTGRES_USER: geoklimat_public
+      POSTGRES_PASSWORD: ${POSTGRES_PUBLIC_PASSWORD}
+    command:
+      - gunicorn
+      - config.wsgi:application
+      - --bind=0.0.0.0:8000
+      - --workers=2
+      - --threads=4
+      - --timeout=30
+      - --graceful-timeout=20
+      - --max-requests=2000
+      - --max-requests-jitter=200
+      - --limit-request-line=4094
+      - --limit-request-fields=50
+      - --access-logfile=-
+      - --error-logfile=-
+    ports:
+      - "127.0.0.1:18080:8000"
+    mem_limit: 768m
+    cpus: 1.0
+    pids_limit: 256
+    healthcheck: *healthcheck
+volumes:
+  postgres_data:

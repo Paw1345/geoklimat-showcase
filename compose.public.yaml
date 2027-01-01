@@ -1,4 +1,4 @@
-# Public read-only server for the internet tunnel (Tailscale Funnel -> 127.0.0.1:8080).
+# Public read-only server for the internet tunnel (Tailscale Funnel -> 127.0.0.1:18080).
 # Runs next to the local stack and shares its database:
 #   docker compose -f compose.yaml -f compose.public.yaml up -d --build web-public
 # Needs in .env: POSTGRES_PUBLIC_PASSWORD (random) for the read-only role geoklimat_public,
@@ -33,7 +33,7 @@ services:
       - --access-logfile=-
       - --error-logfile=-
     ports:
-      - "127.0.0.1:8080:8000"
+      - "127.0.0.1:18080:8000"
     read_only: true
     tmpfs:
       - /tmp

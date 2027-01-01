@@ -297,6 +297,27 @@ class PigBoreholeScanTests(TestCase):
             kinds = self.kinds(http)
             self.assertEqual((kinds.count("ids"), kinds.count("page")), (2, 3))
 
+    def test_operator_supersedes_cbdg_scan_after_manifest_change(self):
+        with patch.dict(PROFILES["cbdg"], {"limit": 2}):
+            channel = self.cbdg_channel()
+            advance_harvest(channel, self.http("cbdg"))
+            DataHarvest.objects.update(status="failed", config_hash="0" * 64)
+            channel.next_fetch_at = timezone.now() + timedelta(days=1)
+            channel.save(update_fields=["next_fetch_at"])
+            old = DataHarvest.objects.get()
+            out = io.StringIO()
+            with patch(
+                "ingestion.management.commands.supersede_midas_scan.Client",
+                return_value=self.http("cbdg"),
+            ):
+                call_command("supersede_midas_scan", source=channel.slug, stdout=out)
+                self.assertEqual(DataHarvest.objects.get().status, "failed")
+                call_command("supersede_midas_scan", source=channel.slug, apply=True, stdout=out)
+            h = DataHarvest.objects.get(pk=old.pk)
+            self.assertEqual((h.status, h.pages, h.records), ("superseded", old.pages, old.records))
+            result = advance_harvest(channel, self.http("cbdg"))
+            self.assertNotEqual(result["harvest_id"], old.pk)
+
     def test_count_change_between_pages_keeps_cursor(self):
         with patch.dict(PROFILES["cbdg"], {"limit": 2}):
             channel = self.cbdg_channel()

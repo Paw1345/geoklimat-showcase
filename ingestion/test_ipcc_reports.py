@@ -7,7 +7,7 @@ from django.test import SimpleTestCase, TestCase
 from django.utils import timezone
 
 from ingestion.adapters import parse
-from ingestion.ipcc_reports import CONFIG, URL
+from ingestion.ipcc_reports import CONFIG, FEED_CONFIG, FEED_URL, URL
 from ingestion.models import Item, RegistryEntry, RegistryRelease, Source
 from ingestion.transport import FetchError, Response
 
@@ -195,6 +195,37 @@ class IpccConfigurationTests(TestCase):
         Item.objects.create(source=self.source, external_id="history", title="History", url=URL)
         with self.assertRaises(CommandError):
             self.command(True)
+
+    def test_feed_switch_keeps_history_and_approval_2026_12(self):
+        self.command(True)
+        self.source.refresh_from_db()
+        self.source.enabled = self.source.activation_approved = True
+        self.source.failures = 12
+        self.source.save()
+        Item.objects.create(source=self.source, external_id="history", title="History", url=URL)
+
+        def run(apply):
+            with patch("ingestion.management.commands.configure_ipcc_reports.batch_lock") as lock:
+                lock.return_value.__enter__.return_value = True
+                call_command("configure_ipcc_reports", feed=True, apply=apply, stdout=io.StringIO())
+
+        with patch("ingestion.transport.Client.get", side_effect=AssertionError("No HTTP")):
+            run(False)
+            self.source.refresh_from_db()
+            self.assertEqual(self.source.adapter, "web")
+            run(True)
+            run(True)
+        self.source.refresh_from_db()
+        self.assertEqual(
+            (self.source.adapter, self.source.url, self.source.config, self.source.failures),
+            ("feed", FEED_URL, FEED_CONFIG, 0),
+        )
+        self.assertTrue(self.source.enabled and self.source.activation_approved)
+        self.assertEqual(self.source.items.count(), 1)
+        self.source.adapter, self.source.url, self.source.config = "web", URL, {"admin": True}
+        self.source.save()
+        with self.assertRaises(CommandError):
+            run(True)
 
     def test_extra_linkage_is_preserved(self):
         self.entry.sources.add(Source.objects.create(slug="admin", name="Admin", url=URL))

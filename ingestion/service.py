@@ -274,19 +274,30 @@ def fetch_web_pages(source, client):
 
 
 def ingest_source(source, client):
-    return _ingest_source(source, client)
+    return _ingest_source(source, client, marine_partial=marine_partial_profile(source))
+
+
+def marine_partial_profile(source):
+    """An enabled Marine source on the reviewed partial profile skips incomplete products."""
+    from ingestion.marine import PARTIAL_CONFIG
+
+    return (
+        source.slug == "registry-195"
+        and source.adapter == "stac"
+        and source.config == PARTIAL_CONFIG
+    )
 
 
 def _marine_link_checked(source):
     """Lock the reviewed registry linkage while committing a Marine batch."""
-    from ingestion.marine import CONFIG, URL
+    from ingestion.marine import CONFIG, PARTIAL_CONFIG, URL
     from ingestion.models import RegistryEntry
 
     if (
         source.slug != "registry-195"
         or source.adapter != "stac"
         or source.url != URL
-        or source.config != CONFIG
+        or source.config not in (CONFIG, PARTIAL_CONFIG)
     ):
         raise SourcePolicyChanged("Marine source identity or linkage changed; batch not persisted")
     registry = RegistryEntry.objects.select_for_update().filter(registry_id=195).first()

@@ -21,6 +21,8 @@ MONTHS = {
         ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sept", "Oct", "Nov", "Dec"], 1
     )
 }
+# Since 2026-11 the listing writes September as "Sep".
+MONTHS["Sep"] = 9
 
 
 def one(node, selector):
@@ -53,7 +55,11 @@ def parse_press(source, response):
         raise FetchError("EEA listing card budget/schema changed")
     entries, seen, previous = [], set(), None
     for card in cards:
-        link = one(card, "a[href]")
+        # The card image links to the same article since 2026-11; other targets fail.
+        anchors = card.select("a[href]")
+        if not 1 <= len(anchors) <= 2 or len({a["href"] for a in anchors}) != 1:
+            raise FetchError("EEA listing required field missing or ambiguous")
+        link = one(card, "a[href]:has(h3.listing-header)")
         title = text(one(link, "h3.listing-header").get_text())
         summary = text(one(card, "p.listing-description").get_text())
         raw = text(one(card, "p.listing-date").get_text())

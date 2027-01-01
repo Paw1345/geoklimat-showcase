@@ -81,6 +81,10 @@ class EeaPressTests(TestCase):
         self.assertEqual(len(digest), 64)
         client.get.assert_called_once()
 
+    def test_short_september_label_is_accepted(self):
+        (entries, _, _, _), _ = self.fetch(body(card(day="09 Sep 2026")))
+        self.assertEqual(entries[0].published, "2026-09-09")
+
     def test_invalid_dates_urls_duplicates_and_order_refuse(self):
         for cards in (
             card(day="31 Feb 2026"),
@@ -113,6 +117,20 @@ class EeaPressTests(TestCase):
         self.source.config = {"eea_press": "other"}
         with self.assertRaises(FetchError):
             self.fetch()
+
+    def test_image_link_must_point_to_the_same_article(self):
+        def with_image(target):
+            return card()[: -len("</div>")] + (
+                f'<div class="image-wrapper"><a href="{target}"><img alt="x"/></a></div></div>'
+            )
+
+        (entries, rejected, _, _), _ = self.fetch(body(with_image("/en/newsroom/news/first")))
+        self.assertEqual(
+            ([e.url for e in entries], rejected),
+            (["https://www.eea.europa.eu/en/newsroom/news/first"], 0),
+        )
+        with self.assertRaises(FetchError):
+            self.fetch(body(with_image("/en/newsroom/news/other")))
 
     def test_summary_and_title_changes_observed_but_images_ignored(self):
         initial = self.fetch()[0][0][0].digest()

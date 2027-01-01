@@ -13,7 +13,6 @@ SELECTORS = {
     "geoportal_news": ("main article.post", "h2.entry-title a[href]", ".entry-summary"),
     "geoportal_services": ("main li.wp-block-post", "h2 a[href]", ".wp-block-post-excerpt"),
     "ekoportal": ("a.inv-news-list-link[href]", None, ".news-info-teaser"),
-    "kobize": ("#right-column article", "h4 a[href]", "p"),
     "inspire_documents": (
         ".ecl-content-item",
         ".ecl-content-block__title a[href]",
@@ -35,13 +34,6 @@ def publication_date(row, listing):
             ).isoformat()
         except (IndexError, ValueError) as exc:
             raise FetchError("Ekoportal publication date schema changed") from exc
-    if listing == "kobize":
-        match = re.search(
-            r"Data publikacji:\s*(\d{2}\.\d{2}\.\d{4})", row.get_text(" ", strip=True)
-        )
-        if not match:
-            raise FetchError("KOBiZE publication date missing")
-        return match[1]
     if listing == "inspire_documents":
         for node in row.select(".ecl-content-block__primary-meta-item"):
             try:
@@ -59,6 +51,8 @@ def parse_listing(source, soup, response):
     listing = source.config["listing"]
     if listing == "nfosigw_calls":
         return funding_calls(soup, response.url)
+    if listing == "kobize":
+        return kobize_cards(soup, response.url)
     if listing not in SELECTORS:
         raise FetchError("Unknown reviewed listing profile")
     selector, link_selector, summary_selector = SELECTORS[listing]
@@ -206,4 +200,60 @@ def funding_calls(soup, url):
             )
     if not entries:
         raise FetchError("No recognized funding schedule rows")
+    return entries
+
+
+KOBIZE_LINK = 'a[href^="/aktualnosci/"], a[href^="/komunikaty/"]'
+
+
+def resolve_streamed(soup):
+    """Put Next.js streamed segments (div#S:n) in place of their placeholders (template#P:n)."""
+    for segment in list(soup.select('div[hidden][id^="S:"]')):
+        placeholder = soup.find("template", id="P:" + segment["id"][2:])
+        if placeholder is not None:
+            del segment["hidden"]
+            placeholder.replace_with(segment.extract())
+
+
+def kobize_cards(soup, url):
+    """Dated news and notice cards of the KOBiZE home page (site rebuilt 2026-11)."""
+    resolve_streamed(soup)
+    entries, seen = [], set()
+    for stamp in soup.select("time"):
+        card = stamp
+        while card.parent is not None and not card.select(KOBIZE_LINK):
+            card = card.parent
+        links, titles = card.select(KOBIZE_LINK), card.select("h3")
+        if len(links) != 1 or len(titles) != 1 or len(card.select("time")) != 1:
+            raise FetchError("KOBiZE card structure changed")
+        match = re.fullmatch(r"(\d{1,2})\.(\d{1,2})\.((?:19|20)\d{2})", stamp.get_text(strip=True))
+        if not match:
+            raise FetchError("KOBiZE publication date missing")
+        try:
+            published = date(int(match[3]), int(match[2]), int(match[1])).isoformat()
+        except ValueError as exc:
+            raise FetchError("KOBiZE publication date invalid") from exc
+        path = links[0]["href"]
+        title = " ".join(titles[0].get_text(" ", strip=True).split())
+        if not re.fullmatch(r"/(aktualnosci|komunikaty)/[a-z0-9-]{1,300}", path) or not title:
+            raise FetchError("KOBiZE card link or title changed")
+        link = urljoin(url, path)
+        if link in seen:
+            raise FetchError("Ambiguous listing record identity")
+        seen.add(link)
+        summary = card.select_one("p")
+        entries.append(
+            Entry(
+                link,
+                title,
+                link,
+                summary.get_text(" ", strip=True) if summary else "",
+                published,
+                metadata={
+                    "record_kind": "news" if path.startswith("/aktualnosci/") else "news_notice"
+                },
+            )
+        )
+    if not entries:
+        raise FetchError("Reviewed listing empty or structure changed")
     return entries

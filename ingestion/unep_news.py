@@ -33,7 +33,12 @@ KINDS = {
     "Technical highlight": "technical-highlight",
     "Video": "video",
     "Statements": "statements",
+    # Seen 2026-12-07 on the closing COP31 statement.
+    "Statement": "statement",
 }
+# Since 2026-12 some cards link through the site's front controller; the same
+# article is served without it, so the prefix is dropped before validation.
+FRONT_CONTROLLER = "/index%2Ephp"
 MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
 
 
@@ -75,7 +80,17 @@ def parse_news(source, response):
         tags = card.select(".card__tag")
         times = card.select(".card__meta time")
         links = card.select("h3 > a")
-        if len(tags) != 1 or len(times) != 1 or len(links) != 1 or len(card.select("a")) != 1:
+        # Since 2026-11 the image caption may hold a photo credit link; it is ignored.
+        # Any other anchor in the card still fails the batch.
+        image_links = card.select(".field--name-field-main-image a")
+        other_links = [a for a in card.select("a") if a not in image_links]
+        if (
+            len(tags) != 1
+            or len(times) != 1
+            or len(links) != 1
+            or other_links != links
+            or len(image_links) > 1
+        ):
             raise FetchError("UNEP card fields changed")
         kind = text(tags[0].get_text())
         if kind not in KINDS:
@@ -95,7 +110,7 @@ def parse_news(source, response):
         # The visible label is the local calendar day of the timestamp's own offset.
         if timestamp.date() != day:
             raise FetchError("UNEP card displayed/timestamp date conflict")
-        path = links[0].get("href", "")
+        path = links[0].get("href", "").removeprefix(FRONT_CONTROLLER)
         title = text(links[0].get_text())
         if (
             not re.fullmatch(

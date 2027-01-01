@@ -8,6 +8,7 @@ from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.test import SimpleTestCase, TestCase
 from django.urls import reverse
+from django.utils import timezone
 
 from ingestion import edo_cdi_raster as cdi
 from ingestion.data_service import run_data
@@ -289,6 +290,8 @@ class RasterParsingTests(SimpleTestCase):
 
 class ChannelTests(TestCase):
     def setUp(self):
+        # Use the preceding dekad so the fixture stays in range across midnight.
+        self.product_date = cdi.dekads(timezone.now().date(), 2)[-1]
         release = RegistryRelease.objects.create(filename="t", sha256="c" * 64, sheets={})
         RegistryEntry.objects.create(
             registry_id=200, release=release, priority="P2", master={}, technical={}
@@ -314,20 +317,20 @@ class ChannelTests(TestCase):
     def test_worker_run_stores_once_then_dedupes_identical_file(self):
         call_command("configure_edo_cdi_raster", "--apply", stdout=io.StringIO())
         DataChannel.objects.filter(slug=cdi.SLUG).update(enabled=True, access_approved=True)
-        client = FakeClient(date(2026, 9, 11))
+        client = FakeClient(self.product_date)
         with patch("ingestion.data_service.Client", return_value=client):
             first = run_data(cdi.SLUG, force=True)
             second = run_data(cdi.SLUG, force=True)
         self.assertEqual([first[0]["status"], second[0]["status"]], ["stored", "unchanged"])
         snapshot = DataSnapshot.objects.get()
         self.assertEqual(snapshot.media_type, "image/tiff")
-        self.assertEqual(snapshot.summary["product_date"], "2026-09-11")
+        self.assertEqual(snapshot.summary["product_date"], self.product_date.isoformat())
         self.assertGreater((snapshot.expires_at - snapshot.fetched_at).days, 28)
 
     def test_verify_command_compares_stored_copies_without_writes(self):
         call_command("configure_edo_cdi_raster", "--apply", stdout=io.StringIO())
         DataChannel.objects.filter(slug=cdi.SLUG).update(enabled=True, access_approved=True)
-        with patch("ingestion.data_service.Client", return_value=FakeClient(date(2026, 9, 11))):
+        with patch("ingestion.data_service.Client", return_value=FakeClient(self.product_date)):
             run_data(cdi.SLUG, force=True)
         out = io.StringIO()
         call_command("verify_raster_copies", stdout=out)
@@ -346,7 +349,7 @@ class ChannelTests(TestCase):
         DataChannel.objects.filter(slug=cdi.SLUG).update(enabled=True, access_approved=True)
         with_crs, without_crs = tiff(), tiff(crs=False)
         self.assertNotEqual(with_crs, without_crs)
-        client = FakeClient(date(2026, 9, 11), bodies=[with_crs, without_crs, tiff(values=(0, 3))])
+        client = FakeClient(self.product_date, bodies=[with_crs, without_crs, tiff(values=(0, 3))])
         with patch("ingestion.data_service.Client", return_value=client):
             statuses = [run_data(cdi.SLUG, force=True)[0]["status"] for _ in range(3)]
         self.assertEqual(statuses, ["stored", "unchanged", "stored"])
@@ -371,7 +374,7 @@ class ChannelTests(TestCase):
         DataChannel.objects.filter(slug=cdi.SLUG).update(enabled=True, access_approved=True)
         body = tiff()
         with patch(
-            "ingestion.data_service.Client", return_value=FakeClient(date(2026, 9, 11), body)
+            "ingestion.data_service.Client", return_value=FakeClient(self.product_date, body)
         ):
             run_data(cdi.SLUG, force=True)
         snapshot = DataSnapshot.objects.get()

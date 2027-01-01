@@ -195,6 +195,26 @@ class RegionalRssTests(SimpleTestCase):
             with self.subTest(link=link), self.assertRaises(FetchError):
                 self.perform(111, link=link)
 
+    def test_wroclaw_and_olsztyn_reviewed_categories_2026_12(self):
+        # Wrocław publishes official notices under "Komunikaty" alone.
+        rows, rejected = self.perform(82, category="Komunikaty")
+        self.assertEqual((len(rows), rejected), (1, 0))
+        self.assertNotIn("source_categories", rows[0].metadata)
+        # Olsztyn: "Doradztwo" is news, "Inne" (office closures) is skipped.
+        rows, rejected = self.perform(111, count=3, categories=["Aktualności", "Doradztwo", "Inne"])
+        self.assertEqual((len(rows), rejected), (2, 0))
+        self.assertNotIn("source_categories", rows[0].metadata)
+        for key, category in [
+            (82, "Doradztwo"),
+            (82, "Inne"),
+            (111, "Komunikaty"),
+            (94, "Komunikaty"),
+        ]:
+            with self.subTest(key=key, category=category), self.assertRaises(FetchError):
+                self.perform(key, category=category)
+        with self.assertRaises(FetchError):
+            self.perform(111, category="Inne", link="https://example.com/2026/09/29/notice/")
+
 
 class RegionalRssSetupTests(TestCase):
     def setUp(self):

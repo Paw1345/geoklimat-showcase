@@ -75,6 +75,12 @@ def programme_matches(identifier, framework):
     return bool(match) and PROGRAMMES.get(match.group(1)) == framework
 
 
+def source_url_matches(identifier, kind, url):
+    return url in (DETAIL + identifier + ".json", PORTAL + "topic-details/" + identifier) or (
+        kind == "8" and bool(COMPETITIVE.fullmatch(url) or PORTAL_COMPETITIVE.fullmatch(url))
+    )
+
+
 def _scan(client, now, profile, frameworks, pages_budget):
     """One full pass over the result pages; records are keyed by stable topic identity."""
     records, seen, kept, outside, total = {}, set(), {}, set(), None
@@ -136,16 +142,11 @@ def _scan(client, now, profile, frameworks, pages_budget):
                     reference = row.get("reference")
                     if not isinstance(reference, str) or not REFERENCE.fullmatch(reference):
                         raise FetchError("Funding search competitive call reference changed")
-                url_ok = url in (
-                    DETAIL + identifier + ".json",
-                    PORTAL + "topic-details/" + identifier,
-                ) or (
-                    kind == "8"
-                    and (COMPETITIVE.fullmatch(url) or PORTAL_COMPETITIVE.fullmatch(url))
-                )
                 key = (identifier, reference)
                 canonical = json.dumps(meta, sort_keys=True)
-                if not IDENTIFIERS[profile].fullmatch(identifier) or not url_ok:
+                if not IDENTIFIERS[profile].fullmatch(identifier) or not source_url_matches(
+                    identifier, kind, url
+                ):
                     raise FetchError("Funding search identity, scope or language changed")
                 if key in kept:
                     # The index lists some topics twice; only byte-identical copies collapse.
@@ -157,14 +158,7 @@ def _scan(client, now, profile, frameworks, pages_budget):
             elif (
                 not IDENTIFIERS[profile].fullmatch(identifier)
                 or identifier in seen
-                or not (
-                    url == DETAIL + identifier + ".json"
-                    # LIFE also uses the reviewed portal path for type8 calls.
-                    or (
-                        kind == "8"
-                        and (COMPETITIVE.fullmatch(url) or PORTAL_COMPETITIVE.fullmatch(url))
-                    )
-                )
+                or not source_url_matches(identifier, kind, url)
             ):
                 raise FetchError("Funding search identity, scope or language changed")
             seen.add(identifier)

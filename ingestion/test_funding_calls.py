@@ -9,7 +9,8 @@ from django.test import SimpleTestCase, TestCase, override_settings
 
 from ingestion import funding_calls as calls
 from ingestion.data_service import collect, run_data
-from ingestion.funding_search import DETAIL, discover
+from ingestion.funding_copy_read import checked_data
+from ingestion.funding_search import DETAIL, PORTAL, discover
 from ingestion.funding_search_transport import BASE, request_spec
 from ingestion.models import DataChannel, DataSnapshot, RegistryEntry, RegistryRelease
 from ingestion.transport import FetchError, Response
@@ -290,6 +291,26 @@ class FundingCallsTests(TestCase):
         channel.url, channel.region = BASE, "PL"
         with self.assertRaises(FetchError):
             collect(channel, search_client(HORIZON))
+
+    def test_life_portal_topic_url_survives_collection_and_copy_validation(self):
+        identifier = "LIFE-2027-CET-ENERCOMFACILITY"
+        topic = row(identifier, ["2027-01-01T00:00:00Z"], framework=FRAMEWORK["life"])
+        url = PORTAL + "topic-details/" + identifier
+        topic["url"], topic["metadata"]["url"] = url, [url]
+        channel = self.channel("life")
+
+        payload, _, summary = calls.collect(channel, search_client([topic], "life"), NOW)
+        data = checked_data(json.loads(payload), summary, "life", NOW)
+        self.assertEqual(data["records"][0]["source_url"], url)
+
+        for wrong in (url + "?ref=1", url + "-OTHER", url.replace("ec.europa.eu", "example.org")):
+            data["records"][0]["source_url"] = wrong
+            topic["url"], topic["metadata"]["url"] = wrong, [wrong]
+            with self.subTest(wrong=wrong):
+                with self.assertRaises(FetchError):
+                    checked_data(data, summary, "life", NOW)
+                with self.assertRaises(FetchError):
+                    calls.collect(channel, search_client([topic], "life"), NOW)
 
     @override_settings(DATA_AUTO_MAX_BYTES=500)
     def test_payload_budget(self):

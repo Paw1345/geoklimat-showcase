@@ -9,6 +9,7 @@ from ingestion.pig_paging import manifest, validate_profile
 from ingestion.transport import Client, FetchError
 
 INTERRUPTED = ["running", "failed"]
+SCAN_MODES = {"pig_midas_scan", "pig_spatial_scan"}
 
 
 class Command(BaseCommand):
@@ -23,8 +24,9 @@ class Command(BaseCommand):
 
     def handle(self, *args, **options):
         channel = DataChannel.objects.filter(slug=options["source"]).first()
-        if not channel or channel.config.get("mode") != "pig_midas_scan":
-            raise CommandError("Select an existing MIDAS scan channel")
+        # CBDG and other PIG spatial scans share the MIDAS cursor and manifest guard.
+        if not channel or channel.config.get("mode") not in SCAN_MODES:
+            raise CommandError("Select an existing MIDAS or PIG spatial scan channel")
         try:
             validate_profile(channel)
         except FetchError as exc:

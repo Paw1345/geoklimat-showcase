@@ -1,7 +1,7 @@
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
-from ingestion.ipcc_reports import CONFIG, NOTE, URL
+from ingestion.ipcc_reports import CONFIG, FEED_CONFIG, FEED_NOTE, FEED_URL, NOTE, URL
 from ingestion.models import RegistryEntry, Source
 from ingestion.service import batch_lock
 
@@ -11,6 +11,12 @@ class Command(BaseCommand):
 
     def add_arguments(self, parser):
         parser.add_argument("--apply", action="store_true")
+        parser.add_argument(
+            "--feed",
+            action="store_true",
+            help="Move the reviewed report-card source to the official RSS feed (user decision "
+            "2026-12-07); keeps items, history, enablement and approval.",
+        )
 
     def handle(self, *args, **options):
         with batch_lock() as acquired, transaction.atomic():
@@ -26,6 +32,8 @@ class Command(BaseCommand):
                 or list(source.registry_entries.values_list("registry_id", flat=True)) != [215]
             ):
                 raise CommandError("Preserving administrator registry linkage/state")
+            if options["feed"]:
+                return self.switch_to_feed(source, options["apply"])
             if (source.adapter, source.url, source.config) == ("web", URL, CONFIG):
                 self.stdout.write("registry-215: unchanged; audit/approval preserved")
                 return
@@ -62,3 +70,32 @@ class Command(BaseCommand):
                     "last_modified",
                 ]
             )
+
+    def switch_to_feed(self, source, apply):
+        if (source.adapter, source.url, source.config) == ("feed", FEED_URL, FEED_CONFIG):
+            self.stdout.write("registry-215: already on the IPCC feed; no changes")
+            return
+        if (source.adapter, source.url, source.config) != ("web", URL, CONFIG):
+            raise CommandError("Preserving administrator configuration; only the report cards move")
+        self.stdout.write(f"registry-215: web {URL} -> feed {FEED_URL}; items and history kept")
+        if not apply:
+            self.stdout.write("Dry-run; no writes or HTTP")
+            return
+        source.adapter, source.url, source.config = "feed", FEED_URL, dict(FEED_CONFIG)
+        source.scope = FEED_NOTE
+        source.last_audit, source.audited_at = {}, None
+        source.etag = source.last_modified = ""
+        source.failures = 0
+        source.save(
+            update_fields=[
+                "adapter",
+                "url",
+                "config",
+                "scope",
+                "last_audit",
+                "audited_at",
+                "etag",
+                "last_modified",
+                "failures",
+            ]
+        )

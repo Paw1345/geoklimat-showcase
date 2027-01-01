@@ -125,14 +125,49 @@ class P0ParserTests(TestCase):
             "service_directory",
         )
 
-    def test_kobize_uses_publication_label_not_title_date(self):
+    def test_kobize_home_cards_after_2026_11_rebuild(self):
         source = self.source(28)
         html = (
-            '<div id="right-column"><article><header><h4><a href="/news">'
-            "Ustawa 31.07.2026</a></h4>Data publikacji: 18.09.2026</header></article></div>"
+            "<main>"
+            '<div class="card"><div><time>26.11.2026</time><div id="S:6">'
+            '<a href="/komunikaty?category=rejestr-unii">Rejestr</a></div></div>'
+            '<h3><template id="P:7"></template></h3><p>Przerwa 03.12.2026</p></div>'
+            '<div class="card"><time>4.12.2026</time><h3>Spotkanie LIFE</h3>'
+            '<a aria-label="Spotkanie LIFE Czytaj więcej" href="/aktualnosci/spotkanie-life">'
+            "Czytaj więcej</a></div></main>"
+            '<div hidden id="S:7"><a href="/komunikaty/rejestr-unii-03-12-2026">Rejestr Unii</a>'
+            "</div>"
         )
-        entry = parse(source, response(html, source.url))[0][0]
-        self.assertEqual(entry.published, "18.09.2026")
+        entries = parse(source, response(html, source.url))[0]
+        self.assertEqual(
+            [(e.title, e.url, e.published, e.metadata["record_kind"]) for e in entries],
+            [
+                (
+                    "Rejestr Unii",
+                    "https://www.kobize.pl/komunikaty/rejestr-unii-03-12-2026",
+                    "2026-11-26",
+                    "news_notice",
+                ),
+                (
+                    "Spotkanie LIFE",
+                    "https://www.kobize.pl/aktualnosci/spotkanie-life",
+                    "2026-12-04",
+                    "news",
+                ),
+            ],
+        )
+        self.assertEqual(entries[0].summary, "Przerwa 03.12.2026")
+        broken = [
+            html.replace("4.12.2026", "4 grudnia 2026"),
+            html.replace("4.12.2026", "31.02.2026"),
+            html.replace("<h3>Spotkanie LIFE</h3>", ""),
+            html.replace("/aktualnosci/spotkanie-life", "https://example.com/x"),
+            html.replace('<template id="P:7"></template>', ""),
+            html.replace("/aktualnosci/spotkanie-life", "/komunikaty/rejestr-unii-03-12-2026"),
+        ]
+        for bad in broken:
+            with self.subTest(bad=bad), self.assertRaises(FetchError):
+                parse(source, response(bad, source.url))
 
     def test_ekoportal_full_title_and_polish_date(self):
         source = self.source(17)

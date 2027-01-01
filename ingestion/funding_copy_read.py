@@ -10,17 +10,14 @@ from django.db.models import BigIntegerField, F, Func
 from ingestion import funding_calls as calls
 from ingestion.data_retention import retained_snapshot
 from ingestion.funding_search import (
-    COMPETITIVE,
-    DETAIL,
     IDENTIFIERS,
     IN_SCOPE,
     MAX_PASSES,
     PAGE_SIZE,
-    PORTAL,
-    PORTAL_COMPETITIVE,
     REFERENCE,
     SCOPE,
     source_dates,
+    source_url_matches,
 )
 from ingestion.funding_search_transport import PROFILES
 from ingestion.transport import FetchError
@@ -152,13 +149,7 @@ def checked_data(data, summary, key, fetched_at):
         if previous is not None and identity <= previous:
             raise FetchError("Funding duplicate identity or order")
         previous = identity
-        url = row["source_url"]
-        allowed = url == DETAIL + row["identifier"] + ".json"
-        if PROFILES[key]["tolerant"]:
-            allowed |= url == PORTAL + "topic-details/" + row["identifier"]
-        if row["source_type_raw"] == "8":
-            allowed |= bool(COMPETITIVE.fullmatch(url)) or bool(PORTAL_COMPETITIVE.fullmatch(url))
-        if not allowed:
+        if not source_url_matches(row["identifier"], row["source_type_raw"], row["source_url"]):
             raise FetchError("Funding row URL outside reviewed catalogue")
         dates = source_dates(row["deadline_dates_raw"])
         source_dates(row["start_dates_raw"])
